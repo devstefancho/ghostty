@@ -191,6 +191,13 @@ extension Ghostty {
         // This is set to non-null during keyDown to accumulate insertText contents
         private var keyTextAccumulator: [String]?
 
+        // Set during keyDown's interpretKeyEvents when the input method invokes
+        // doCommand(by:) instead of consuming the key event. AppKit only does this
+        // when the input method declined to handle the key itself, e.g. Korean IMEs
+        // commit preedit text on Return and pass the key through, while Japanese
+        // IMEs consume Return to confirm a conversion and never trigger this.
+        private var keyDownDoCommandSelector: Selector?
+
         // True when we've consumed a left mouse-down only to move focus and
         // should suppress the matching mouse-up from being reported.
         private var suppressNextLeftMouseUp: Bool = false
@@ -1135,6 +1142,10 @@ extension Ghostty {
             keyTextAccumulator = []
             defer { keyTextAccumulator = nil }
 
+            // Reset the doCommand marker so we only observe commands dispatched
+            // by interpretKeyEvents for this key event.
+            keyDownDoCommandSelector = nil
+
             // We need to know what the length of marked text was before this event to
             // know if these events cleared it.
             let markedTextBefore = markedText.length > 0
@@ -1192,7 +1203,8 @@ extension Ghostty {
                     _ = committedPreeditTextAction(action, text: text)
                 }
 
-                if shouldReplayCommittedPreeditKey(translationEvent) {
+                if shouldReplayCommittedPreeditKey(translationEvent) ||
+                    Ghostty.SurfaceView.shouldReplayCommittedPreeditCommand(keyDownDoCommandSelector) {
                     _ = keyAction(
                         action,
                         event: event,
@@ -2060,6 +2072,13 @@ extension Ghostty.SurfaceView: NSTextInputClient {
     /// 1. Prevents an audible NSBeep for unimplemented actions.
     /// 2. Allows us to properly encode super+key input events that we don't handle
     override func doCommand(by selector: Selector) {
+        // If we're processing a keyDown event, note that the input method did
+        // not consume the key and instead asked us to perform this command.
+        // keyDown uses this to replay keys that committed preedit text.
+        if keyTextAccumulator != nil {
+            keyDownDoCommandSelector = selector
+        }
+
         // If we are being processed by performKeyEquivalent with a command binding,
         // we send it back through the event system so it can be encoded.
         if let lastPerformKeyEvent,
@@ -2087,6 +2106,25 @@ extension Ghostty.SurfaceView: NSTextInputClient {
             // in a preedit state so we can clear it.
             ghostty_surface_preedit(surface, nil, 0)
         }
+    }
+
+    /// True when the input method passed a key event through via
+    /// doCommand(by:) after committing preedit text, meaning the key should
+    /// still be encoded to the terminal after the committed text is sent.
+    ///
+    /// AppKit invokes doCommand(by:) only when the input method declined to
+    /// consume the key. Korean IMEs do this for Return: they commit the
+    /// composing syllable via insertText and then expect the app to perform
+    /// the key's normal action (Terminal.app sends the newline; TextEdit
+    /// inserts one). Japanese-style IMEs consume Return to confirm a
+    /// conversion and never invoke doCommand, so they are unaffected.
+    ///
+    /// Caret movement selectors are excluded: arrow-key replay is decided by
+    /// shouldReplayCommittedPreeditKey to match Terminal.app, because the IME
+    /// may already leave the caret correctly placed.
+    static func shouldReplayCommittedPreeditCommand(_ selector: Selector?) -> Bool {
+        guard let selector else { return false }
+        return !NSStringFromSelector(selector).hasPrefix("move")
     }
 
     /// True when `text` is a single C0 control character (U+0000-U+001F)
