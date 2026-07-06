@@ -1,3 +1,4 @@
+import Foundation
 @testable import Ghostty
 import Testing
 
@@ -39,6 +40,35 @@ struct SurfaceViewAppKitTests {
                 nil,
                 composing: true
             ) == false
+        )
+    }
+
+    @Test(arguments: [
+        ("insertNewline:", true),
+        ("insertTab:", true),
+        ("cancelOperation:", true),
+        ("deleteBackward:", true),
+        ("noop:", true),
+        ("moveLeft:", false),
+        ("moveRight:", false),
+        ("moveUp:", false),
+        ("moveDown:", false),
+        ("moveToBeginningOfLine:", false),
+    ])
+    func replaysOnlyNonMovementCommittedPreeditCommands(
+        selectorName: String,
+        expected: Bool
+    ) {
+        #expect(
+            Ghostty.SurfaceView.shouldReplayCommittedPreeditCommand(
+                NSSelectorFromString(selectorName)
+            ) == expected
+        )
+    }
+
+    @Test func doesNotReplayWithoutCommittedPreeditCommand() {
+        #expect(
+            Ghostty.SurfaceView.shouldReplayCommittedPreeditCommand(nil) == false
         )
     }
 }
